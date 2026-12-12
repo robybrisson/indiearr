@@ -93,6 +93,27 @@ Components:
 - **v0.3**: web picker; Moonfin row; scheduled sync (systemd timer).
 - Publish like Streamarr: scrubbed, AGENTS.md, screenshots, MIT.
 
+## Moonfin / playback notes (2026-12-12)
+
+- **No Moonfin changes needed for v0.1/v0.2.** Indiearr series land
+  in the Jellyfin Shows library, so they show up in Continue
+  Watching / Next Up / Recently Added and the Shows nav like any
+  other series. A Discover-row integration in the Moonfin fork is a
+  phase-3 nicety, not a requirement.
+- **Play on demand works, easier than Streamarr.** No swarm to wait
+  for: an episode is a file on YouTube's CDN. Options in order of
+  simplicity: (a) download-first — episodes are small and gigabit
+  makes it seconds-to-a-minute, then play the local file and keep
+  it as the library copy; (b) stream-through proxy — Indiearr
+  resolves the direct media URL via yt-dlp and proxies it (raw
+  YouTube URLs are IP-bound and expire, so never hand them to the
+  TV directly), same .strm/range pattern as Streamarr. Download-
+  first is the default; it doubles as the library grab.
+- **Ads**: downloaded files contain no YouTube ads — ads are
+  inserted by the YouTube player, they are not in the video file.
+  Creator-read sponsor segments baked into the video itself remain,
+  same as any download. No Premium needed.
+
 ## Open questions
 
 - Do the indexes expose APIs/feeds, or is it scrape-only? (Check
