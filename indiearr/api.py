@@ -119,7 +119,8 @@ def episode_view(mapped, known=None):
     return {
         "season": mapped.get("season"),
         "episode": mapped.get("episode"),
-        "title": mapped.get("title"),
+        "title": mapped.get("title") or
+        f"Episode {mapped.get('episode')}",
         "raw_title": mapped.get("raw_title"),
         "duration": duration,
         "duration_seconds": duration,
@@ -261,7 +262,9 @@ class IndiearrService:
             video_id = video_id_from_url(url)
             if video_id:
                 entries.append({"id": video_id, "title": None,
-                                "duration": None,
+                                "duration": (cand.get(
+                                    "runtime_minutes") or 0) * 60
+                                or None,
                                 "thumbnail": None,
                                 "channel_id": None,
                                 "channel": cand.get("creator"),
