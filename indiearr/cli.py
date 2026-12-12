@@ -5,6 +5,7 @@ import os
 import sys
 
 from . import __version__
+from .adopt import match_adoption, scan_library
 from .config import load_config
 from .jellyfin import Jellyfin, JellyfinError
 from .mapping import looks_newest_first, map_entries
@@ -101,11 +102,24 @@ def _sync_series(args, config, registry, series):
         print(f"  skip ({m['kind']}): {m['raw_title']}")
 
     library_root = config.get("library_root")
+    # Files already on disk (added by hand, or a lost registry) are
+    # adopted, never re-downloaded over.
+    on_disk = scan_library(os.path.join(library_root, series["title"])) \
+        if library_root else {}
     grabbed = 0
     first_thumbnail = None
     for m in new:
         rel = episode_relpath(series["title"], m["season"], m["episode"])
         label = f"S{m['season']:02d}E{m['episode']:02d} {m['title']}"
+        existing = on_disk.get((m["season"], m["episode"]))
+        if existing:
+            if args.dry_run:
+                print(f"  would adopt {label} <- {existing}")
+            else:
+                print(f"  adopting existing {label} <- {existing}")
+                Registry.record(series, m, "downloaded", file=existing)
+                registry.save()
+            continue
         if args.dry_run:
             print(f"  would grab {label} -> {rel}  [{m['video_id']}]")
             continue
@@ -197,6 +211,63 @@ def cmd_sync(args, config, registry):
     return 0
 
 
+def cmd_adopt(args, config, registry):
+    """Record episodes already in the library as downloaded, so the
+    first sync grabs nothing already owned. Modifies no files."""
+    library_root = config.get("library_root")
+    if not library_root:
+        print("library_root not configured; cannot adopt.",
+              file=sys.stderr)
+        return 1
+    targets = registry.series
+    if args.series:
+        found = registry.find(args.series)
+        if not found:
+            print(f"No followed series matches {args.series!r}.",
+                  file=sys.stderr)
+            return 1
+        targets = [found]
+    if not targets:
+        print("No series followed yet. `indiearr add <playlist-url>` first.")
+        return 0
+    yt = _ytdlp(config)
+    for series in targets:
+        listing = yt.playlist_entries(series["playlist_url"])
+        entries = listing["entries"]
+        pinned = series.get("channel_id")
+        if pinned:
+            entries = [e for e in entries
+                       if not e.get("channel_id")
+                       or e["channel_id"] == pinned]
+        mapped = map_entries(entries, series, series.get("episodes"))
+        on_disk = scan_library(os.path.join(library_root,
+                                            series["title"]))
+        adopt, already, missing, unmatched = match_adoption(
+            mapped, on_disk, series.get("episodes"))
+        print(f"{series['title']}: {len(adopt)} to adopt, "
+              f"{len(already)} already tracked, "
+              f"{len(missing)} mapped with no file, "
+              f"{len(unmatched)} files unmatched")
+        for item, rel in adopt:
+            label = (f"S{item['season']:02d}E{item['episode']:02d} "
+                     f"{item['title']}")
+            print(f"  {'would adopt' if args.dry_run else 'adopting'} "
+                  f"{label} <- {rel}")
+            if not args.dry_run:
+                Registry.record(series, item, "downloaded", file=rel)
+        for item in missing:
+            print(f"  missing S{item['season']:02d}"
+                  f"E{item['episode']:02d} {item['title']} "
+                  f"[{item['video_id']}]")
+        for (season, episode), rel in sorted(unmatched.items()):
+            print(f"  unmatched file S{season:02d}E{episode:02d}: {rel}")
+        if not args.dry_run and adopt:
+            registry.save()
+    if args.dry_run:
+        print("Dry run: state unchanged.")
+    return 0
+
+
 def cmd_list(args, config, registry):
     if not registry.series:
         print("No series followed yet.")
@@ -259,6 +330,14 @@ def build_parser():
     p.add_argument("--dry-run", action="store_true",
                    help="show what would be grabbed; download nothing")
     p.set_defaults(func=cmd_sync)
+
+    p = sub.add_parser("adopt",
+                       help="record episodes already in the library "
+                            "as downloaded (no files modified)")
+    p.add_argument("--series", help="only this series (slug or title)")
+    p.add_argument("--dry-run", action="store_true",
+                   help="show what would be adopted; change nothing")
+    p.set_defaults(func=cmd_adopt)
 
     p = sub.add_parser("list", help="list followed series")
     p.set_defaults(func=cmd_list)

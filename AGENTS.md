@@ -27,7 +27,12 @@ usage.
   structure mirrors hand-written library NFOs; lockdata=true always.
 - `indiearr/jellyfin.py` — refresh + verify (LockData, ProviderIds,
   unnumbered-episode detection). Never log the API key.
-- `indiearr/cli.py` — `add` / `sync [--dry-run]` / `list` / `status`.
+- `indiearr/adopt.py` — match mapped episodes to files already in
+  the library (SxxEyy in filename, partials excluded) so hand-added
+  series can be adopted without re-downloading.
+- `indiearr/cli.py` — `add` / `adopt [--dry-run]` /
+  `sync [--dry-run]` / `list` / `status`. Sync adopts existing
+  files instead of downloading over them.
 - `tests/` — unittest; run `python3 -m unittest discover -s tests`.
 
 ## Install / run

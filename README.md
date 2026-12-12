@@ -62,6 +62,11 @@ cp config.example.json config.json   # edit library_root etc.
 python3 -m indiearr add "https://www.youtube.com/playlist?list=PL..." \
     --title "Planet 9" --alias "Planet Nine" --genre "Science Fiction"
 
+# Already have episodes in the library (added by hand)?
+# Adopt them so sync never re-downloads what's owned.
+python3 -m indiearr adopt --dry-run
+python3 -m indiearr adopt
+
 # See what a sync would grab, downloading nothing
 python3 -m indiearr sync --dry-run
 
