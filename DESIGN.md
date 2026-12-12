@@ -67,7 +67,19 @@ Components:
    - like/comment ratios where available
    Present candidates; human picks. No auto-adding junk.
 6. **Front end (phase 3)** — a small web picker like Streamarr's,
-   and eventually a Moonfin Discover row. Backend earns this later.
+   then Moonfin fork integration with NO separate Indiearr section:
+   candidates merge into the existing Discover/genre rows by
+   metadata (genre, year, rating, popularity/quality score) sorted
+   alongside TMDB titles, with **Play** (download-first, then play)
+   and **Add to library** (follow + grab the season) on the title
+   page, same pattern as Streamarr. The one place Indiearr is
+   visible as itself: a **YouTube tile in the Networks row**
+   (Netflix / Disney+ / Prime / Apple TV+ / Hulu / HBO / YouTube),
+   opening the Indiearr catalogue — because network is metadata,
+   and YouTube is these series' network. Library items carry
+   studio/network = YouTube in their NFOs for the same reason.
+   Until then, followed series surface through the normal library
+   rows (Continue Watching / Next Up / Recently Added / Shows).
 
 ## Episode mapping rules (learned from real series)
 

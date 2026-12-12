@@ -1,0 +1,1 @@
+{"format":"bv*[height<=1080][vcodec^=avc]+ba[ext=m4a]/bv*[height<=1080][vcodec^=avc]+ba/b[height<=1080][ext=mp4]/b[height<=1080]/b","jellyfin_api_key":null,"jellyfin_url":"http://192.168.1.100:8096","library_root":"/srv/media/TV Shows","state_path":null,"ytdlp_path":"yt-dlp"}

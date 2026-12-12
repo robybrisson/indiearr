@@ -1,0 +1,7 @@
+config.json
+indiearr-state.json
+*.tmp
+__pycache__/
+downloads/
+*.mp4
+*.part

@@ -1,0 +1,109 @@
+# Indiearr
+
+Indie series the databases missed, in your library like everything else.
+
+A tier of genuinely good series now lives only on YouTube: AI series
+(Planet 9, The Chronicles of Bone, Echo Hunter, Unanswered Oddities),
+indie animation, web series. They have no TMDB/TVDB entry, so Seerr
+can't find them, Sonarr can't monitor them, and Jellyfin misidentifies
+them (Planet 9 became "Knights of Sidonia") unless someone hand-writes
+NFO files and locks the metadata.
+
+Indiearr does that dance automatically, in the arr pattern:
+**follow a series playlist → sync new episodes → download → NFOs +
+artwork → Jellyfin refresh + verify.**
+
+Stdlib Python only, no dependencies. The one external tool is
+[yt-dlp](https://github.com/yt-dlp/yt-dlp), invoked as a binary.
+
+## How it works
+
+1. **Registry** — a JSON state file of followed series. Each series
+   pins its creator channel ID and every video ID seen, never title
+   alone (same-name impostor series exist and indexes conflate them).
+2. **Sync** — list the playlist (yt-dlp flat-playlist), diff against
+   the registry, download missing episodes: best MP4 ≤1080p,
+   H.264 preferred over AV1 for TV direct-play. Files land as
+   `Title/Season 01/Title - S01E01.mp4`.
+3. **Metadata** — `tvshow.nfo` + episode NFOs with `lockdata=true`,
+   poster/fanart from thumbnails. This is what stops Jellyfin
+   re-identifying the series against TMDB.
+4. **Jellyfin** (optional) — trigger a library refresh and verify via
+   API that episodes landed with correct numbering, LockData on, and
+   no provider IDs.
+
+Episode mapping rules learned from real series:
+
+- Prologues/pilots → Season 00.
+- Compilations ("Complete Season 1", marathons, movie cuts) are
+  skipped; a combined "Part 1" video is one episode.
+- Spin-offs excluded via per-series ignore patterns/video IDs.
+- Release order = episode order, even when an episode is a prequel.
+- Numbering never reshuffles: known video IDs keep their numbers.
+
+Downloaded files contain no YouTube ads (ads are inserted by the
+player, not baked into the video). Creator-read sponsor segments
+that are part of the video itself remain.
+
+## Install
+
+Requires Python 3.10+ and yt-dlp on PATH.
+
+```sh
+git clone <this repo> indiearr
+cd indiearr
+cp config.example.json config.json   # edit library_root etc.
+```
+
+## Usage
+
+```sh
+# Follow a series (playlist URL from the creator's channel)
+python3 -m indiearr add "https://www.youtube.com/playlist?list=PL..." \
+    --title "Planet 9" --alias "Planet Nine" --genre "Science Fiction"
+
+# See what a sync would grab, downloading nothing
+python3 -m indiearr sync --dry-run
+
+# Grab new episodes for everything followed
+python3 -m indiearr sync
+
+python3 -m indiearr list
+python3 -m indiearr status
+```
+
+Creator playlists are often newest-first (Planet 9's is) — `add`
+warns when episode numbers descend; use `--reverse` so numbering
+follows release order. Other useful `add` options:
+`--ignore-pattern REGEX` (spin-offs, repeatable),
+`--ignore-video ID`, `--season-map 'REGEX=SEASON'` (e.g. `'special=0'`),
+`--default-season N`, `--genre`, `--plot`, `--year`.
+
+Run `sync` on a schedule (cron/systemd timer) and new episodes just
+appear in Jellyfin's Next Up. Daily is plenty for most series.
+
+## Config
+
+`config.json` (see `config.example.json`): `library_root` (your
+Jellyfin Shows folder), `ytdlp_path`, `format` (yt-dlp format
+selector), `jellyfin_url` + `jellyfin_api_key` (optional; env vars
+`INDIEARR_JELLYFIN_URL` / `INDIEARR_JELLYFIN_API_KEY` also work and
+keep the key out of the file), `state_path`.
+
+## Honest limits
+
+- v0.1 is the core: registry + sync + NFO/artwork + Jellyfin verify.
+  Discovery feeds (Rembox/AIFLIX/Kineograph indexes) and a web UI are
+  planned, not built — see `DESIGN.md`.
+- Title cleaning and compilation detection are heuristics. Check the
+  `add` summary and `sync --dry-run` output before the first real
+  sync of a new series; use ignore patterns when it guesses wrong.
+- Playlists only. A series scattered across a channel with no
+  playlist needs one made (or a channel-uploads playlist URL).
+- It fetches freely published episodes from the creator's own
+  channel for your personal library. Respect creators: don't
+  redistribute, and if a creator asks for removal, remove it.
+
+## License
+
+MIT — see `LICENSE`.
