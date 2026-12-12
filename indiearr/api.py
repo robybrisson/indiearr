@@ -11,25 +11,33 @@ Endpoints:
   GET  /api/health
   GET  /api/discover?limit=&genre=&source=&min_score=
   GET  /api/series                 followed + episode state
+  GET  /api/series/<id>/episodes   seasons/episodes for a followed
+                     series id OR a discover candidate id (alias:
+                     GET /api/episodes?id=|candidate_id=|series_id=)
   POST /api/follow   {candidate_id}
-  POST /api/play     {candidate_id | series_id, season?, episode?}
-                     download-first grab; returns library path/status
+  POST /api/play     {candidate_id | series_id, season?, episode?,
+                      video_id?} download-first grab of that
+                     episode (follows first if needed); returns
+                     library path/status
 
 No auth by default (LAN tool, like the arrs' local APIs); set
 api_token in config to require an X-Indiearr-Token header.
 """
 
+import copy
 import json
 import os
+import re
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from . import __version__
 from .adopt import scan_library, scan_partials
 from .discovery import CandidateStore, rank
 from .discovery.model import normalize
-from .mapping import map_entries
+from .mapping import looks_newest_first, map_entries
 from .nfo import clean_plot, episode_nfo, save_artwork, tvshow_nfo, \
     write_if_missing
 from .registry import Registry
@@ -98,12 +106,55 @@ def mark_followed(candidates, registry):
     return candidates
 
 
+def video_id_from_url(url):
+    m = re.search(r"(?:watch\?v=|youtu\.be/|embed/|shorts/)"
+                  r"([\w-]{6,})", url or "")
+    return m.group(1) if m else None
+
+
+def episode_view(mapped, known=None):
+    known = known or {}
+    video_id = mapped.get("video_id")
+    duration = mapped.get("duration")
+    return {
+        "season": mapped.get("season"),
+        "episode": mapped.get("episode"),
+        "title": mapped.get("title"),
+        "raw_title": mapped.get("raw_title"),
+        "duration": duration,
+        "duration_seconds": duration,
+        "thumbnail": mapped.get("thumbnail") or (
+            f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg"
+            if video_id else None),
+        "video_id": video_id,
+        "state": known.get("state"),
+        "downloaded": known.get("state") == "downloaded",
+        "file": known.get("file"),
+        "aired": known.get("aired"),
+        "plot": known.get("plot"),
+    }
+
+
+def group_seasons(episodes):
+    seasons = []
+    for ep in episodes:
+        if not seasons or seasons[-1]["season"] != ep["season"]:
+            seasons.append({"season": ep["season"], "episodes": []})
+        seasons[-1]["episodes"].append(ep)
+    return seasons
+
+
 class IndiearrService:
     """All API logic, transport-independent (unit-testable)."""
+
+    # Playlist listings are cached in-process: opening a title page
+    # (and then tapping Play) shouldn't re-hit YouTube each time.
+    EPISODES_CACHE_TTL = 600  # seconds
 
     def __init__(self, config):
         self.config = config
         self._lock = threading.RLock()
+        self._listing_cache = {}  # url -> (fetched_at, listing)
 
     def _registry(self):
         return Registry(self.config["state_path"])
@@ -149,6 +200,134 @@ class IndiearrService:
         return {"series": [series_view(s)
                            for s in self._registry().series]}
 
+    def _listing(self, url, limit=None):
+        """Cached flat-playlist listing (deep-copied out)."""
+        key = (url, limit)
+        now = time.time()
+        hit = self._listing_cache.get(key)
+        if hit and now - hit[0] < self.EPISODES_CACHE_TTL:
+            return copy.deepcopy(hit[1])
+        yt = self._ytdlp()
+        try:
+            listing = yt.playlist_entries(url, limit=limit)
+        except TypeError:  # older/stub wrappers without limit
+            listing = yt.playlist_entries(url)
+        self._listing_cache[key] = (now, copy.deepcopy(listing))
+        return listing
+
+    def _candidate_entries(self, cand):
+        """Resolve a candidate's episode entries, best source first:
+        playlist -> channel uploads (title-filtered) -> the known
+        video URLs. Returns (entries, resolution_dict). Channel
+        uploads are newest-first on YouTube, so they are reversed
+        back to release order after filtering."""
+        playlist = cand.get("youtube_playlist_url")
+        if playlist:
+            return self._listing(playlist)["entries"], {
+                "source": "playlist", "url": playlist}
+        channel = cand.get("youtube_channel_url")
+        warning = None
+        if channel:
+            uploads = channel.rstrip("/") + "/videos"
+            try:
+                entries = self._listing(uploads, limit=200)["entries"]
+            except YtDlpError as exc:
+                warning = f"channel uploads unavailable: {exc}"
+                entries = []
+            title_key = normalize(cand.get("title"))
+            tokens = [t for t in title_key.split()
+                      if len(t) >= 3 and t not in
+                      ("the", "and", "season", "series")]
+            def matches(entry_title):
+                key = normalize(entry_title)
+                if title_key and title_key in key:
+                    return True
+                # "Chronicles of Bone" vs "Bone Chapter One":
+                # a distinctive title token in the upload title.
+                words = set(key.split())
+                return any(t in words for t in tokens
+                           if len(t) >= 4)
+            matched = [e for e in entries
+                       if matches(e.get("title"))]
+            if matched:
+                return list(reversed(matched)), {
+                    "source": "channel", "url": uploads,
+                    "warning": warning}
+            if entries and not warning:
+                warning = ("no channel uploads matched the series "
+                           "title")
+        entries = []
+        for url in cand.get("youtube_video_urls") or []:
+            video_id = video_id_from_url(url)
+            if video_id:
+                entries.append({"id": video_id, "title": None,
+                                "duration": None,
+                                "thumbnail": None,
+                                "channel_id": None,
+                                "channel": cand.get("creator"),
+                                "url": url})
+        return entries, {"source": "videos", "url": None,
+                         "warning": warning}
+
+    def episodes(self, identifier):
+        """Seasons/episodes for a followed series id or a discover
+        candidate id — the title page episode picker. Candidates
+        resolve their playlist/channel live (cached); followed
+        series map against the registry so numbering/state match
+        the library exactly."""
+        if not identifier:
+            raise ValueError("series/candidate id required")
+        registry = self._registry()
+        series = registry.find(identifier)
+        cand = None
+        if not series:
+            cand = self._store().find(identifier)
+            if cand:
+                series = registry.find(cand["title"])
+        if not series and not cand:
+            raise KeyError(f"no series or candidate {identifier!r}")
+        if series:
+            entries = self._listing(
+                series["playlist_url"])["entries"]
+            pinned = series.get("channel_id")
+            if pinned:
+                entries = [e for e in entries
+                           if not e.get("channel_id")
+                           or e["channel_id"] == pinned]
+            resolution = {"source": "playlist",
+                          "url": series["playlist_url"]}
+            mapping_series = series
+            known = series.get("episodes") or {}
+        else:
+            entries, resolution = self._candidate_entries(cand)
+            mapping_series = {
+                "title": cand["title"], "aliases": [],
+                "default_season": 1,
+                "order": "reversed"
+                if resolution["source"] == "playlist"
+                and looks_newest_first(entries) else "playlist",
+            }
+            known = {}
+        mapped = [m for m in map_entries(entries, mapping_series,
+                                         known)
+                  if m["kind"] == "episode"]
+        mapped.sort(key=lambda m: (m["season"], m["episode"]))
+        episodes = [episode_view(m, known.get(m["video_id"]))
+                    for m in mapped]
+        return {
+            "id": series["id"] if series else cand["id"],
+            "series_id": series["id"] if series else None,
+            "candidate_id": cand["id"] if cand else None,
+            "title": series["title"] if series else cand["title"],
+            "followed": bool(series),
+            "episode_count": len(episodes),
+            "episode_count_expected":
+                cand.get("episode_count") if cand else None,
+            "seasons": group_seasons(episodes),
+            "episodes": episodes,
+            "resolution": resolution,
+        }
+
     # -- writes -----------------------------------------------------
     def follow(self, candidate_id):
         """Register a candidate into the registry. Returns
@@ -159,36 +338,57 @@ class IndiearrService:
             if not cand:
                 raise KeyError(f"no candidate {candidate_id!r}; "
                                "run `indiearr harvest` first")
-            url = cand.get("youtube_playlist_url") \
-                or cand.get("youtube_channel_url") \
-                or (cand.get("youtube_video_urls") or [None])[0]
-            if not url:
+            entries, resolution = self._candidate_entries(cand)
+            url = resolution.get("url") or \
+                (cand.get("youtube_video_urls") or [None])[0]
+            if not url or not entries:
                 raise ValueError(
-                    f"candidate {candidate_id!r} has no YouTube "
-                    "playlist/channel/video URL to follow")
-            yt = self._ytdlp()
-            listing = yt.playlist_entries(url)
-            entries = listing["entries"]
+                    f"candidate {candidate_id!r} has no resolvable "
+                    "YouTube playlist/channel/video episodes")
             channel_id, channel_name = dominant_channel(entries)
+            # Channel-uploads follows keep only title-matching
+            # uploads; newest-first playlists keep release order.
+            ignore = None
+            if resolution["source"] == "channel":
+                tokens = [t for t in
+                          normalize(cand["title"]).split()
+                          if len(t) >= 4]
+                if tokens:
+                    ignore = [r"^(?!.*\b(?:" + "|".join(
+                        re.escape(t) for t in tokens) + r")\b).*$"]
+            order = "reversed" if resolution["source"] in (
+                "playlist", "channel") and \
+                looks_newest_first(entries) else "playlist"
+            if resolution["source"] == "channel":
+                # Uploads listing is newest-first; entries were
+                # already reversed to release order, and sync
+                # re-reads the uploads URL newest-first.
+                order = "reversed"
             registry = self._registry()
             series, created = registry.add_series(
                 title=cand["title"], playlist_url=url,
                 channel_id=channel_id,
                 channel_name=channel_name or cand.get("creator"),
+                ignore_patterns=ignore, order=order,
                 genres=cand.get("genres") or [],
                 plot=cand.get("plot"), year=cand.get("year"))
             registry.save()
-            mapped = map_entries(entries, series,
+            # Channel entries arrive already in release order.
+            mapping_series = dict(series)
+            if resolution["source"] == "channel":
+                mapping_series["order"] = "playlist"
+            mapped = map_entries(entries, mapping_series,
                                  series.get("episodes"))
             eps = [m for m in mapped if m["kind"] == "episode"]
             summary = {"playlist_entries": len(entries),
                        "episodes_mapped": len(eps),
                        "skipped": len(mapped) - len(eps),
-                       "follow_url": url}
+                       "follow_url": url,
+                       "resolution": resolution}
             return series_view(series), created, summary
 
     def play(self, candidate_id=None, series_id=None, season=None,
-             episode=None):
+             episode=None, video_id=None):
         """Download-first: grab the requested (or first missing)
         episode into the library, return its path/status. Already
         downloaded episodes return immediately."""
@@ -216,8 +416,7 @@ class IndiearrService:
             if not library_root:
                 raise ValueError("library_root not configured")
             yt = self._ytdlp()
-            listing = yt.playlist_entries(series["playlist_url"])
-            entries = listing["entries"]
+            entries = self._listing(series["playlist_url"])["entries"]
             pinned = series.get("channel_id")
             if pinned:
                 entries = [e for e in entries
@@ -228,7 +427,15 @@ class IndiearrService:
                 if m["kind"] == "episode"]
             if not mapped:
                 raise ValueError("no episodes mapped for this series")
-            if season is not None and episode is not None:
+            if video_id:
+                target = next((m for m in mapped
+                               if m["video_id"] == video_id), None)
+                if not target:
+                    raise KeyError(
+                        f"video {video_id!r} is not an episode of "
+                        "this series")
+            elif season is not None and episode is not None:
+                season, episode = int(season), int(episode)
                 target = next((m for m in mapped
                                if m["season"] == season
                                and m["episode"] == episode), None)
@@ -251,6 +458,9 @@ class IndiearrService:
             if known.get("state") == "downloaded":
                 return {"status": "already_downloaded",
                         "series": series["title"], "episode": label,
+                        "season": target["season"],
+                        "episode_number": target["episode"],
+                        "video_id": target["video_id"],
                         "title": target["title"],
                         "path": known.get("file") or rel}
             series_dir = os.path.join(library_root, series["title"])
@@ -263,11 +473,17 @@ class IndiearrService:
                 registry.save()
                 return {"status": "adopted_existing",
                         "series": series["title"], "episode": label,
+                        "season": target["season"],
+                        "episode_number": target["episode"],
+                        "video_id": target["video_id"],
                         "title": target["title"], "path": existing}
             if (target["season"], target["episode"]) in \
                     scan_partials(series_dir):
                 return {"status": "download_in_progress",
                         "series": series["title"], "episode": label,
+                        "season": target["season"],
+                        "episode_number": target["episode"],
+                        "video_id": target["video_id"],
                         "title": target["title"], "path": rel}
             meta = yt.video_metadata(target["video_id"])
             dest = os.path.join(library_root, rel)
@@ -295,6 +511,9 @@ class IndiearrService:
             registry.save()
             return {"status": "downloaded",
                     "series": series["title"], "episode": label,
+                        "season": target["season"],
+                        "episode_number": target["episode"],
+                        "video_id": target["video_id"],
                     "title": target["title"], "path": rel}
 
 
@@ -335,8 +554,20 @@ def make_handler(service, token=None):
                         if "min_score" in query else None))
                 if parsed.path == "/api/series":
                     return self._send(200, service.series())
+                m = re.match(r"^/api/series/(.+)/episodes$",
+                             parsed.path)
+                if m:
+                    return self._send(200, service.episodes(
+                        unquote(m.group(1))))
+                if parsed.path == "/api/episodes":
+                    return self._send(200, service.episodes(
+                        query.get("id")
+                        or query.get("candidate_id")
+                        or query.get("series_id")))
                 return self._send(404, {"error": "not found"})
-            except (ValueError, KeyError) as exc:
+            except KeyError as exc:
+                return self._send(404, {"error": str(exc)})
+            except (ValueError, YtDlpError) as exc:
                 return self._send(400, {"error": str(exc)})
 
         def do_POST(self):
@@ -361,7 +592,8 @@ def make_handler(service, token=None):
                         candidate_id=payload.get("candidate_id"),
                         series_id=payload.get("series_id"),
                         season=payload.get("season"),
-                        episode=payload.get("episode")))
+                        episode=payload.get("episode"),
+                        video_id=payload.get("video_id")))
                 return self._send(404, {"error": "not found"})
             except KeyError as exc:
                 return self._send(404, {"error": str(exc)})

@@ -220,6 +220,7 @@ def map_entries(entries, series, known=None):
             "episode": episode,
             "is_new": is_new,
             "duration": entry.get("duration"),
+            "thumbnail": entry.get("thumbnail"),
             "channel_id": entry.get("channel_id"),
         })
     return results

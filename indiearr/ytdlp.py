@@ -52,20 +52,30 @@ class YtDlp:
             raise YtDlpError(f"yt-dlp failed ({proc.returncode}): {tail}")
         return proc.stdout
 
-    def playlist_entries(self, url):
+    def playlist_entries(self, url, limit=None):
         """Flat-playlist listing: id/title/duration/channel per entry,
         in playlist (release) order. No per-video fetch."""
-        out = self._run(["--flat-playlist", "-J", url])
+        args = ["--flat-playlist", "-J"]
+        if limit:
+            args += ["--playlist-end", str(int(limit))]
+        out = self._run(args + [url])
         data = json.loads(out)
         entries = data.get("entries") or [data]
         result = []
         for e in entries:
             if not e or not e.get("id"):
                 continue
+            thumbs = e.get("thumbnails") or []
+            thumbnail = e.get("thumbnail")
+            if thumbs:
+                thumbnail = max(
+                    thumbs, key=lambda t: t.get("width") or 0) \
+                    .get("url") or thumbnail
             result.append({
                 "id": e["id"],
                 "title": e.get("title"),
                 "duration": e.get("duration"),
+                "thumbnail": thumbnail,
                 "channel_id": e.get("channel_id"),
                 "channel": e.get("channel") or e.get("uploader"),
                 "url": e.get("url") or

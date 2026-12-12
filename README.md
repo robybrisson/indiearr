@@ -126,9 +126,17 @@ required as `X-Indiearr-Token` header):
   Discover/genre rows by metadata. No separate Indiearr section;
   the network is YouTube, which is where the one visible tile goes.
 - `GET /api/series` — followed series + episode state
+- `GET /api/series/<id>/episodes` — seasons/episodes (title,
+  duration, thumbnail, video_id, downloaded state) for a followed
+  series id or a discover candidate id, for title-page episode
+  pickers. Candidates resolve playlist → channel uploads →
+  known video URLs, cached 10 minutes. Alias:
+  `GET /api/episodes?id=...`
 - `POST /api/follow {"candidate_id": "..."}`
-- `POST /api/play {"candidate_id": "...", "season": 1, "episode": 1}`
-  — download-first grab, returns library path/status
+- `POST /api/play {"candidate_id": "...", "season": 1, "episode": 3}`
+  or `{"candidate_id": "...", "video_id": "..."}` —
+  download-first grab of that episode (follows first if needed),
+  returns library path/status
 
 ## Config
 
