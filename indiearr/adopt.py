@@ -52,6 +52,25 @@ def scan_library(series_dir):
     return found
 
 
+def scan_partials(series_dir):
+    """{(season, episode)} with a partial-download artifact present.
+
+    Sync skips these: something (another downloader, an interrupted
+    grab) is already fetching that episode, and downloading over it
+    would corrupt both copies."""
+    found = set()
+    if not os.path.isdir(series_dir):
+        return found
+    for dirpath, _dirnames, filenames in os.walk(series_dir):
+        for name in filenames:
+            if not is_partial(name):
+                continue
+            m = EPISODE_TAG.search(name)
+            if m:
+                found.add((int(m.group(1)), int(m.group(2))))
+    return found
+
+
 def match_adoption(mapped, on_disk, known=None):
     """Split mapped episodes against files on disk.
 

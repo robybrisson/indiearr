@@ -5,7 +5,8 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from indiearr.adopt import is_partial, match_adoption, scan_library
+from indiearr.adopt import (is_partial, match_adoption, scan_library,
+                            scan_partials)
 
 
 def mapped_ep(video_id, season, episode, kind="episode"):
@@ -46,6 +47,10 @@ class TestScanLibrary(unittest.TestCase):
 
     def test_scan_missing_dir(self):
         self.assertEqual(scan_library("/nonexistent/series"), {})
+
+    def test_scan_partials(self):
+        self.assertEqual(scan_partials(self.series_dir),
+                         {(2, 2), (2, 3)})
 
     def test_is_partial(self):
         self.assertTrue(is_partial("Show - S01E07.f137.mp4"))

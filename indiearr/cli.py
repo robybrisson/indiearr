@@ -5,7 +5,7 @@ import os
 import sys
 
 from . import __version__
-from .adopt import match_adoption, scan_library
+from .adopt import match_adoption, scan_library, scan_partials
 from .config import load_config
 from .jellyfin import Jellyfin, JellyfinError
 from .mapping import looks_newest_first, map_entries
@@ -106,6 +106,8 @@ def _sync_series(args, config, registry, series):
     # adopted, never re-downloaded over.
     on_disk = scan_library(os.path.join(library_root, series["title"])) \
         if library_root else {}
+    partials = scan_partials(os.path.join(library_root, series["title"])) \
+        if library_root else set()
     grabbed = 0
     first_thumbnail = None
     for m in new:
@@ -119,6 +121,10 @@ def _sync_series(args, config, registry, series):
                 print(f"  adopting existing {label} <- {existing}")
                 Registry.record(series, m, "downloaded", file=existing)
                 registry.save()
+            continue
+        if (m["season"], m["episode"]) in partials:
+            print(f"  skip {label}: partial download already in "
+                  f"progress in library folder")
             continue
         if args.dry_run:
             print(f"  would grab {label} -> {rel}  [{m['video_id']}]")
