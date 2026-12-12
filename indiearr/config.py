@@ -10,10 +10,30 @@ hardcoded; the Jellyfin API key comes from config or env only.
 import json
 import os
 
-DEFAULT_FORMAT = (
-    "bv*[height<=1080][vcodec^=avc]+ba[ext=m4a]/"
-    "bv*[height<=1080][vcodec^=avc]+ba/"
-    "b[height<=1080][ext=mp4]/b[height<=1080]/b"
+# Audio preference matters: YouTube auto-dubs add per-language audio
+# formats (e.g. 140-0 de-DE, 140-1 pt-BR, 140-2 en-US original) whose
+# bitrates can edge out the original by a hair, so a plain `ba` picks
+# a dub. Prefer the format YouTube marks "original (default)" in
+# format_note first (correct for non-English originals too), then any
+# English track, then best available.
+_AUDIO_PREFS = (
+    "[format_note*=original][ext=m4a]",
+    "[language^=en][ext=m4a]",
+    "[ext=m4a]",
+    "[format_note*=original]",
+    "[language^=en]",
+    "",
+)
+_VIDEO = "bv*[height<=1080][vcodec^=avc]"
+DEFAULT_FORMAT = "/".join(
+    [f"{_VIDEO}+ba{pref}" for pref in _AUDIO_PREFS]
+    + [
+        "b[height<=1080][ext=mp4][format_note*=original]",
+        "b[height<=1080][ext=mp4][language^=en]",
+        "b[height<=1080][ext=mp4]",
+        "b[height<=1080]",
+        "b",
+    ]
 )
 
 DEFAULTS = {
