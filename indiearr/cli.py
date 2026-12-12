@@ -61,7 +61,7 @@ def cmd_add(args, config, registry):
         genres=args.genre or [],
         plot=args.plot,
         year=args.year,
-        order="reversed" if args.reverse else "playlist",
+        order="reversed" if args.reverse else None,
     )
     registry.save()
     mapped = map_entries(entries, series, series.get("episodes"))

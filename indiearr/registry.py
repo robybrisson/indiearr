@@ -60,21 +60,26 @@ class Registry:
         if existing:
             # Re-adding updates the follow options (channel pin,
             # ignore patterns, order...) but never episode state.
-            existing.update({
+            # Unset options (None / empty) keep their existing values,
+            # so a plain re-add can't wipe a channel pin or patterns.
+            updates = {
                 "title": title,
-                "aliases": aliases or [],
+                "aliases": aliases,
                 "playlist_url": playlist_url,
                 "channel_id": channel_id,
                 "channel_name": channel_name,
                 "default_season": default_season,
-                "season_map": season_map or [],
-                "ignore_patterns": ignore_patterns or [],
-                "ignore_video_ids": ignore_video_ids or [],
-                "genres": genres or [],
+                "season_map": season_map,
+                "ignore_patterns": ignore_patterns,
+                "ignore_video_ids": ignore_video_ids,
+                "genres": genres,
                 "plot": plot,
                 "year": year,
                 "order": order,
-            })
+            }
+            for key, value in updates.items():
+                if value:
+                    existing[key] = value
             return existing, False
         series = {
             "id": slugify(title),
@@ -90,7 +95,7 @@ class Registry:
             "genres": genres or [],
             "plot": plot,
             "year": year,
-            "order": order,   # "playlist" | "reversed" (newest-first)
+            "order": order or "playlist",  # | "reversed" (newest-first)
             "episodes": {},   # video_id -> episode record
         }
         self.series.append(series)
