@@ -58,6 +58,23 @@ class Registry:
                    year=None, order="playlist"):
         existing = self.find(playlist_url) or self.find(title)
         if existing:
+            # Re-adding updates the follow options (channel pin,
+            # ignore patterns, order...) but never episode state.
+            existing.update({
+                "title": title,
+                "aliases": aliases or [],
+                "playlist_url": playlist_url,
+                "channel_id": channel_id,
+                "channel_name": channel_name,
+                "default_season": default_season,
+                "season_map": season_map or [],
+                "ignore_patterns": ignore_patterns or [],
+                "ignore_video_ids": ignore_video_ids or [],
+                "genres": genres or [],
+                "plot": plot,
+                "year": year,
+                "order": order,
+            })
             return existing, False
         series = {
             "id": slugify(title),

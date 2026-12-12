@@ -12,6 +12,27 @@ class YtDlpError(RuntimeError):
     pass
 
 
+def dominant_channel(entries):
+    """(channel_id, channel_name) of the channel that uploaded most
+    playlist entries. The playlist *owner* is not reliable — fan-made
+    playlists of a creator's series are common (the Neural Viz
+    all-videos playlist is owned by someone else entirely), and the
+    registry must pin the creator, not the playlist maker."""
+    counts = {}
+    names = {}
+    for e in entries:
+        cid = e.get("channel_id")
+        if not cid:
+            continue
+        counts[cid] = counts.get(cid, 0) + 1
+        if e.get("channel"):
+            names[cid] = e["channel"]
+    if not counts:
+        return None, None
+    best = max(counts, key=counts.get)
+    return best, names.get(best)
+
+
 class YtDlp:
     def __init__(self, path="yt-dlp", format_selector=None):
         self.path = path

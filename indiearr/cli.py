@@ -12,7 +12,7 @@ from .mapping import looks_newest_first, map_entries
 from .nfo import clean_plot, episode_nfo, save_artwork, tvshow_nfo, \
     write_if_missing
 from .registry import Registry
-from .ytdlp import YtDlp, YtDlpError
+from .ytdlp import YtDlp, YtDlpError, dominant_channel
 
 
 def _ytdlp(config):
@@ -41,10 +41,13 @@ def cmd_add(args, config, registry):
             return 2
         pattern, season = spec.rsplit("=", 1)
         season_map.append([pattern, int(season)])
-    channel_id = listing.get("channel_id") or \
-        next((e["channel_id"] for e in entries if e.get("channel_id")), None)
-    channel_name = listing.get("channel") or \
-        next((e["channel"] for e in entries if e.get("channel")), None)
+    # Pin the creator channel (majority uploader), never the playlist
+    # owner — fan-made playlists would pin the wrong channel and the
+    # foreign-channel guard would then skip every real episode.
+    channel_id, channel_name = dominant_channel(entries)
+    if not channel_id:
+        channel_id = listing.get("channel_id")
+        channel_name = listing.get("channel")
     series, created = registry.add_series(
         title=title,
         playlist_url=args.playlist_url,
