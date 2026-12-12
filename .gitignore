@@ -5,3 +5,5 @@ __pycache__/
 downloads/
 *.mp4
 *.part
+indiearr-discovery.json
+.indiearr-cache/

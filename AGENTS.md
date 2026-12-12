@@ -31,8 +31,18 @@ usage.
   the library (SxxEyy in filename, partials excluded) so hand-added
   series can be adopted without re-downloading.
 - `indiearr/cli.py` — `add` / `adopt [--dry-run]` /
-  `sync [--dry-run]` / `list` / `status`. Sync adopts existing
-  files instead of downloading over them.
+  `sync [--dry-run]` / `list` / `status` / `harvest` /
+  `discover [--why] [--json]` / `follow <candidate-id>` / `serve`.
+  Sync adopts existing files instead of downloading over them.
+- `indiearr/discovery/` — index harvesting: `http.py` (polite
+  fetcher: robots.txt, 1 req/s/host, TTL disk cache, identifiable
+  UA), `sources.py` (aimoviectrl/AIFLIX/Rembox/glu.tv parsers —
+  JSON-LD + listing markup, no APIs exist), `model.py` (candidate
+  records, title+creator dedupe, JSON store), `ranking.py`
+  (transparent quality score + junk filters).
+- `indiearr/api.py` — stdlib HTTP API (`/api/discover|series|follow|
+  play|health`) for the Moonfin fork; candidates shaped for
+  Discover-row merging, network=YouTube. Optional token auth.
 - `tests/` — unittest; run `python3 -m unittest discover -s tests`.
 
 ## Install / run
@@ -51,6 +61,10 @@ Python 3.10+, yt-dlp on PATH. Copy `config.example.json` to
 - Dry-run first on any new series; title/compilation heuristics can
   guess wrong — fix with `--ignore-pattern` / `--season-map`, don't
   hand-edit state unless necessary.
+- Harvest politely, always: never bypass robots.txt, the rate
+  limit, or the cache; keep detail-page caps bounded. The indexes
+  are small enthusiast sites that welcome AI assistants — keep it
+  that way.
 - Do not modify or delete existing library files. Indiearr writes
   new episode files/NFOs and `tvshow.nfo`/artwork only when missing.
 - Keep it stdlib-only. New dependencies need a very good reason.

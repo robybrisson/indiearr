@@ -100,8 +100,15 @@ Components:
 - **v0.1 core**: registry + sync + NFO/artwork + Jellyfin verify.
   CLI: `indiearr add <playlist-url>`, `indiearr sync`, `indiearr list`.
   Prove it by re-adding Planet 9 + the four test series through it.
-- **v0.2 indexes**: Rembox/AIFLIX/Kineograph candidate feeds +
-  quality ranking + `indiearr discover`.
+- **v0.2 indexes** (built 2026-12-12): harvesters for aimoviectrl
+  (listing tiles + curation scores, detail enrichment for top 60),
+  AIFLIX (ranked top-50 JSON-LD), Rembox (sitemap + TVSeries
+  JSON-LD), glu.tv (per-video grouping). Kineograph has no live
+  domain — skipped. Polite fetcher (robots, 1 req/s/host, TTL disk
+  cache), dedupe by title+creator (impostors stay separate),
+  transparent quality ranking with junk filters, CLI
+  harvest/discover/follow, HTTP API (`indiearr serve`) shaped for
+  Moonfin row-merging + YouTube Networks tile.
 - **v0.3**: web picker; Moonfin row; scheduled sync (systemd timer).
 - Publish like Streamarr: scrubbed, AGENTS.md, screenshots, MIT.
 
@@ -128,8 +135,9 @@ Components:
 
 ## Open questions
 
-- Do the indexes expose APIs/feeds, or is it scrape-only? (Check
-  robots/terms; prefer official feeds, cache politely.)
+- ~~Do the indexes expose APIs/feeds?~~ Answered 2026-12-12: no
+  public APIs anywhere; sitemaps + JSON-LD + permissive robots.txt
+  is the route, harvested politely with cache.
 - Quality threshold defaults: what per-episode consistency counts
   as "realistically good"?
 - Creator opt-out / takedown handling if it goes public.

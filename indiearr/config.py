@@ -23,6 +23,14 @@ DEFAULTS = {
     "jellyfin_url": None,          # e.g. http://192.168.1.100:8096
     "jellyfin_api_key": None,
     "state_path": None,            # default: alongside config / cwd
+    "discovery_path": None,        # default: alongside state file
+    "cache_dir": None,             # harvest cache; default alongside state
+    "cache_ttl_hours": 24,
+    "harvest_caps": None,          # {source: detail-page cap}
+    "discovery_thresholds": None,  # {min_episodes, min_runtime_minutes}
+    "api_bind": "0.0.0.0",         # LAN-friendly; set 127.0.0.1 to lock down
+    "api_port": 8904,
+    "api_token": None,             # optional; required in X-Indiearr-Token
 }
 
 ENV_OVERRIDES = {
@@ -31,6 +39,7 @@ ENV_OVERRIDES = {
     "INDIEARR_JELLYFIN_URL": "jellyfin_url",
     "INDIEARR_JELLYFIN_API_KEY": "jellyfin_api_key",
     "INDIEARR_STATE": "state_path",
+    "INDIEARR_API_TOKEN": "api_token",
 }
 
 
@@ -64,4 +73,10 @@ def load_config(explicit=None):
     if not config["state_path"]:
         base = os.path.dirname(os.path.abspath(path)) if path else os.getcwd()
         config["state_path"] = os.path.join(base, "indiearr-state.json")
+    state_dir = os.path.dirname(os.path.abspath(config["state_path"]))
+    if not config["discovery_path"]:
+        config["discovery_path"] = os.path.join(
+            state_dir, "indiearr-discovery.json")
+    if not config["cache_dir"]:
+        config["cache_dir"] = os.path.join(state_dir, ".indiearr-cache")
     return config

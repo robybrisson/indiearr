@@ -87,6 +87,49 @@ follows release order. Other useful `add` options:
 Run `sync` on a schedule (cron/systemd timer) and new episodes just
 appear in Jellyfin's Next Up. Daily is plenty for most series.
 
+## Discovery (v0.2)
+
+No index of indie/AI series exposes a public API, but they publish
+sitemaps and schema.org JSON-LD and their robots.txt welcomes AI
+assistants. Indiearr harvests them politely (identifiable UA,
+robots respected, 1 req/s/host, disk cache) and ranks candidates by
+quality signals — source curation scores, cross-source presence,
+episode depth, per-episode view consistency/retention, audience,
+runtime sanity — never raw views alone, which ranks micro-drama
+junk first. Every score ships with a breakdown (`--why`).
+
+```sh
+python3 -m indiearr harvest            # all indexes, bounded + cached
+python3 -m indiearr discover --limit 20 --why
+python3 -m indiearr discover --genre "Science Fiction" --json
+python3 -m indiearr follow <candidate-id>   # register + dry-run proof
+python3 -m indiearr serve              # HTTP API for front ends
+```
+
+Sources: aimoviectrl.com (curation scores, ~3.5k series in one
+listing fetch), theaiflix.com (ranked top-50 series), rembox.app
+(small hand-curated catalogue), glu.tv (per-video, grouped by
+series title). Same title from different creators stays separate —
+impostor series exist. Junk filters (micro-drama patterns,
+single-episode wonders, sub-2-minute verticals) are configurable
+via `discovery_thresholds`.
+
+### HTTP API
+
+`indiearr serve` (default `0.0.0.0:8904`, optional `api_token`
+required as `X-Indiearr-Token` header):
+
+- `GET /api/health`
+- `GET /api/discover?limit=&genre=&source=&min_score=` — ranked
+  candidates with genre/year/rating/popularity/poster, shaped so a
+  front end (the Moonfin fork) can merge them into existing
+  Discover/genre rows by metadata. No separate Indiearr section;
+  the network is YouTube, which is where the one visible tile goes.
+- `GET /api/series` — followed series + episode state
+- `POST /api/follow {"candidate_id": "..."}`
+- `POST /api/play {"candidate_id": "...", "season": 1, "episode": 1}`
+  — download-first grab, returns library path/status
+
 ## Config
 
 `config.json` (see `config.example.json`): `library_root` (your
@@ -97,9 +140,13 @@ keep the key out of the file), `state_path`.
 
 ## Honest limits
 
-- v0.1 is the core: registry + sync + NFO/artwork + Jellyfin verify.
-  Discovery feeds (Rembox/AIFLIX/Kineograph indexes) and a web UI are
-  planned, not built — see `DESIGN.md`.
+- v0.2 adds discovery (index harvesting + ranking + HTTP API).
+  The Moonfin fork row-merging that consumes the API is phase 3 —
+  see `DESIGN.md`.
+- Index harvesting depends on the indexes' current page structure
+  (JSON-LD/listing markup). If a source redesigns, its harvester
+  may return fewer candidates until updated; other sources are
+  unaffected.
 - Title cleaning and compilation detection are heuristics. Check the
   `add` summary and `sync --dry-run` output before the first real
   sync of a new series; use ignore patterns when it guesses wrong.

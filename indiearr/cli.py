@@ -1,6 +1,8 @@
-"""Indiearr CLI: add / sync / list / status."""
+"""Indiearr CLI: add / sync / adopt / list / status /
+harvest / discover / follow / serve."""
 
 import argparse
+import json
 import os
 import sys
 
@@ -12,6 +14,10 @@ from .mapping import looks_newest_first, map_entries
 from .nfo import clean_plot, episode_nfo, save_artwork, tvshow_nfo, \
     write_if_missing
 from .registry import Registry
+from .api import IndiearrService, mark_followed, serve
+from .discovery import CandidateStore, PoliteFetcher, dedupe, \
+    harvest as harvest_sources, rank
+from .discovery.sources import SOURCES
 from .ytdlp import YtDlp, YtDlpError, dominant_channel
 
 
@@ -304,6 +310,114 @@ def cmd_status(args, config, registry):
     return 0
 
 
+
+def _fetcher(config):
+    return PoliteFetcher(
+        cache_dir=config.get("cache_dir"),
+        cache_ttl=int(config.get("cache_ttl_hours") or 24) * 3600)
+
+
+def cmd_harvest(args, config, registry):
+    sources = [args.source] if args.source else None
+    caps = dict(config.get("harvest_caps") or {})
+    if args.cap is not None:
+        for name in sources or SOURCES:
+            caps[name] = args.cap
+    fetcher = _fetcher(config)
+    found, errors = harvest_sources(
+        fetcher, sources=sources, caps=caps,
+        progress=lambda msg: print(f"  {msg}"))
+    for name, err in errors.items():
+        print(f"  {name}: FAILED {err}", file=sys.stderr)
+    store = CandidateStore(config["discovery_path"])
+    # A partial harvest (one source) merges into the existing store
+    # instead of wiping the other sources' candidates.
+    if sources:
+        kept = [c for c in store.candidates
+                if not set(c.get("sources") or {}) <= set(sources)]
+        found = kept + found
+    merged = dedupe(found)
+    ranked = rank(merged, thresholds=config.get("discovery_thresholds"),
+                  include_junk=True)
+    mark_followed(ranked, registry)
+    store.replace(ranked)
+    junk = sum(1 for c in ranked if c.get("junk_reason"))
+    print(f"Harvested {len(found)} records -> {len(ranked)} candidates "
+          f"({junk} filtered as junk). "
+          f"Fetches: {fetcher.stats['fetched']} live, "
+          f"{fetcher.stats['cached']} cached, "
+          f"{fetcher.stats['robots_blocked']} robots-blocked.")
+    print("Run `indiearr discover` to see the ranking.")
+    return 1 if errors and not found else 0
+
+
+def cmd_discover(args, config, registry):
+    store = CandidateStore(config["discovery_path"])
+    if not store.candidates:
+        print("No candidates yet. Run `indiearr harvest` first.")
+        return 0
+    thresholds = dict(config.get("discovery_thresholds") or {})
+    if args.min_episodes is not None:
+        thresholds["min_episodes"] = args.min_episodes
+    candidates = rank(list(store.candidates), thresholds=thresholds,
+                      include_junk=args.include_junk)
+    mark_followed(candidates, registry)
+    if args.genre:
+        from .discovery import normalize
+        wanted = normalize(args.genre)
+        candidates = [c for c in candidates
+                      if wanted in {normalize(g)
+                                    for g in c.get("genres") or []}]
+    if args.source:
+        candidates = [c for c in candidates
+                      if args.source in (c.get("sources") or {})]
+    candidates = candidates[:args.limit]
+    if args.json:
+        from .api import candidate_view
+        print(json.dumps([candidate_view(c) for c in candidates],
+                         indent=2, ensure_ascii=False))
+        return 0
+    for rank_no, cand in enumerate(candidates, 1):
+        mark = " [following]" if cand.get("followed") else ""
+        junk = f" [junk: {cand['junk_reason']}]" \
+            if cand.get("junk_reason") else ""
+        genres = "/".join((cand.get("genres") or [])[:2])
+        print(f"{rank_no:>3}. {cand['score']:>5.1f}  {cand['title']} "
+              f"— {cand.get('creator') or '?'} "
+              f"({cand.get('episode_count') or '?'} eps"
+              f"{', ' + genres if genres else ''}){mark}{junk}")
+        print(f"     id: {cand['id']}  sources: "
+              f"{', '.join(sorted(cand.get('sources') or {}))}")
+        if args.why:
+            for name, part in (cand.get("score_breakdown")
+                               or {}).items():
+                print(f"     {name:<18} {part['points']:>5.1f}/"
+                      f"{part['max']:<3} {part['detail']}")
+    return 0
+
+
+def cmd_follow(args, config, registry):
+    service = IndiearrService(config)
+    try:
+        view, created, summary = service.follow(args.candidate_id)
+    except (KeyError, ValueError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    print(f"{'Following' if created else 'Already following'}: "
+          f"{view['title']} ({view['id']})")
+    print(f"  follow URL: {summary['follow_url']}")
+    print(f"  dry-run: {summary['playlist_entries']} playlist "
+          f"entries, {summary['episodes_mapped']} episodes mapped, "
+          f"{summary['skipped']} skipped")
+    print("Run `indiearr sync --dry-run` to preview the grab, "
+          "then `indiearr sync`.")
+    return 0
+
+
+def cmd_serve(args, config, registry):
+    return serve(config, bind=args.bind, port=args.port)
+
+
 def build_parser():
     parser = argparse.ArgumentParser(
         prog="indiearr",
@@ -353,6 +467,37 @@ def build_parser():
 
     p = sub.add_parser("status", help="config and registry summary")
     p.set_defaults(func=cmd_status)
+
+    p = sub.add_parser("harvest",
+                       help="refresh discovery candidates from indexes")
+    p.add_argument("--source", choices=sorted(SOURCES),
+                   help="only this index (default: all)")
+    p.add_argument("--cap", type=int,
+                   help="detail-page cap per source")
+    p.set_defaults(func=cmd_harvest)
+
+    p = sub.add_parser("discover",
+                       help="ranked discovery candidates")
+    p.add_argument("--source", choices=sorted(SOURCES))
+    p.add_argument("--limit", type=int, default=20)
+    p.add_argument("--genre")
+    p.add_argument("--min-episodes", type=int)
+    p.add_argument("--include-junk", action="store_true",
+                   help="show filtered candidates too, with reasons")
+    p.add_argument("--why", action="store_true",
+                   help="show the score breakdown per candidate")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_discover)
+
+    p = sub.add_parser("follow",
+                       help="follow a discovery candidate by id")
+    p.add_argument("candidate_id")
+    p.set_defaults(func=cmd_follow)
+
+    p = sub.add_parser("serve", help="HTTP API for front ends")
+    p.add_argument("--bind", help="default: config api_bind")
+    p.add_argument("--port", type=int, help="default: config api_port")
+    p.set_defaults(func=cmd_serve)
     return parser
 
 
