@@ -43,6 +43,12 @@ usage.
 - `indiearr/api.py` — stdlib HTTP API (`/api/discover|series|follow|
   play|health`) for the Moonfin fork; candidates shaped for
   Discover-row merging, network=YouTube. Optional token auth.
+- `indiearr/firstrun.py` + `static/setup.html` — `/setup` page
+  (library folder, Jellyfin, intervals; writes config.json, mode 600)
+  and `indiearr daemon`: API + scheduled sync/harvest, PUID/PGID
+  privilege drop for containers. Setup mode only without a config.
+- `Dockerfile` — image with yt-dlp, ffmpeg, deno; GHCR via
+  `.github/workflows/docker.yml` (weekly rebuild for yt-dlp).
 - `tests/` — unittest; run `python3 -m unittest discover -s tests`.
 
 ## Install / run

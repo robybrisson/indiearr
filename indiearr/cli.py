@@ -418,6 +418,11 @@ def cmd_serve(args, config, registry):
     return serve(config, bind=args.bind, port=args.port)
 
 
+def cmd_daemon(args, config, registry):
+    from .firstrun import daemon
+    return daemon(args.config, bind=args.bind, port=args.port)
+
+
 def build_parser():
     parser = argparse.ArgumentParser(
         prog="indiearr",
@@ -498,6 +503,13 @@ def build_parser():
     p.add_argument("--bind", help="default: config api_bind")
     p.add_argument("--port", type=int, help="default: config api_port")
     p.set_defaults(func=cmd_serve)
+
+    p = sub.add_parser("daemon",
+                       help="API + /setup page + scheduled sync and "
+                            "harvest (the Docker image runs this)")
+    p.add_argument("--bind", help="default: config api_bind")
+    p.add_argument("--port", type=int, help="default: config api_port")
+    p.set_defaults(func=cmd_daemon)
     return parser
 
 

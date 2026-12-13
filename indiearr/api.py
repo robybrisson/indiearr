@@ -520,7 +520,9 @@ class IndiearrService:
                     "title": target["title"], "path": rel}
 
 
-def make_handler(service, token=None):
+def make_handler(service, token=None, setup_mode=False):
+    from . import firstrun
+
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
@@ -540,6 +542,9 @@ def make_handler(service, token=None):
                 self.headers.get("X-Indiearr-Token") == token
 
         def do_GET(self):
+            if firstrun.handle(self, "GET", urlparse(self.path).path,
+                               service.config, setup_mode):
+                return
             if not self._authorized():
                 return self._send(401, {"error": "bad token"})
             parsed = urlparse(self.path)
@@ -574,6 +579,9 @@ def make_handler(service, token=None):
                 return self._send(400, {"error": str(exc)})
 
         def do_POST(self):
+            if firstrun.handle(self, "POST", urlparse(self.path).path,
+                               service.config, setup_mode):
+                return
             if not self._authorized():
                 return self._send(401, {"error": "bad token"})
             parsed = urlparse(self.path)
@@ -606,12 +614,13 @@ def make_handler(service, token=None):
     return Handler
 
 
-def serve(config, bind=None, port=None):
+def serve(config, bind=None, port=None, setup_mode=False):
     service = IndiearrService(config)
     server = ThreadingHTTPServer(
         (bind or config.get("api_bind") or "0.0.0.0",
          port or config.get("api_port") or 8904),
-        make_handler(service, token=config.get("api_token")))
+        make_handler(service, token=config.get("api_token"),
+                     setup_mode=setup_mode))
     host, actual_port = server.server_address[:2]
     print(f"Indiearr API on http://{host}:{actual_port} "
           f"({'token required' if config.get('api_token') else 'no auth'})")

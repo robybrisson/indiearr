@@ -51,6 +51,10 @@ DEFAULTS = {
     "api_bind": "0.0.0.0",         # LAN-friendly; set 127.0.0.1 to lock down
     "api_port": 8904,
     "api_token": None,             # optional; required in X-Indiearr-Token
+    # `indiearr daemon` (the Docker image) runs these on a schedule;
+    # 0 turns one off. Cron/systemd-timer installs can ignore them.
+    "sync_interval_hours": 6,
+    "harvest_interval_hours": 24,
 }
 
 ENV_OVERRIDES = {
