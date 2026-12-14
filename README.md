@@ -16,6 +16,44 @@ artwork → Jellyfin refresh + verify.**
 Stdlib Python only, no dependencies. The one external tool is
 [yt-dlp](https://github.com/yt-dlp/yt-dlp), invoked as a binary.
 
+## Quick start (Docker)
+
+```sh
+docker run -d --name indiearr \
+  -e PUID=1000 -e PGID=1000 \
+  -v ./config/indiearr:/config \
+  -v /srv/data:/data \
+  -p 8904:8904 \
+  --restart unless-stopped \
+  ghcr.io/robybrisson/indiearr:latest
+```
+
+Then open `http://<server>:8904/setup`: pick the library folder (for
+example `/data/media/youtube`), connect Jellyfin (paste an API key, or
+sign in as an admin and Indiearr creates its own), and save. Add that
+folder to Jellyfin as a **Shows** library.
+
+The image (amd64 and arm64) includes yt-dlp, ffmpeg and deno, and is
+rebuilt weekly so yt-dlp keeps up with YouTube. It runs
+`indiearr daemon`: the HTTP API for the Moonfin fork, a sync of
+followed series every `sync_interval_hours` (default 6) and a
+discovery refresh every `harvest_interval_hours` (default 24). State
+lives in `/config`. Follow series with the TV app, or from the
+command line:
+
+```sh
+docker exec indiearr python -m indiearr add <playlist-url> --title "..."
+docker exec indiearr python -m indiearr sync --dry-run
+```
+
+Running Streamarr too? Its
+[docker-compose.example.yml](https://github.com/robybrisson/streamarr/blob/master/docker-compose.example.yml)
+runs both next to Jellyfin and the *arr apps.
+
+Once set up, changing settings at `/setup` needs a Jellyfin
+administrator sign-in (or the `api_token`). An existing `config.json`
+install is unaffected: setup only takes over when there is no config.
+
 ## How it works
 
 1. **Registry** — a JSON state file of followed series. Each series
@@ -45,7 +83,7 @@ Downloaded files contain no YouTube ads (ads are inserted by the
 player, not baked into the video). Creator-read sponsor segments
 that are part of the video itself remain.
 
-## Install
+## Install without Docker
 
 Requires Python 3.10+ and yt-dlp on PATH.
 

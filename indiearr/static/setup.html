@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Indiearr setup</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, sans-serif; margin: 0 auto; max-width: 720px;
+         padding: 16px; background: #111; color: #eee; }
+  h1 { font-size: 1.4rem; margin: 0 0 4px; }
+  h2 { font-size: 1.1rem; margin: 0 0 8px; }
+  p.sub, .muted { color: #999; font-size: .9rem; }
+  label { display: block; font-size: .85rem; color: #bbb; margin: 8px 0 4px; }
+  input, button { font-size: 1rem; padding: 9px; border-radius: 8px;
+         border: 1px solid #444; background: #222; color: #eee; width: 100%; }
+  button { background: #2a6; border-color: #2a6; color: #fff; cursor: pointer;
+           font-weight: 600; width: auto; }
+  button.secondary { background: #333; border-color: #555; }
+  button:disabled { opacity: .5; }
+  .card { background: #1c1c1c; border: 1px solid #333; border-radius: 10px;
+          padding: 14px; margin-bottom: 12px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+  @media (max-width: 560px) { .grid { grid-template-columns: 1fr; } }
+  .actions { display: flex; gap: 8px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
+  .ok { color: #5d9; } .warn { color: #fc6; } .err { color: #f77; }
+  details summary { cursor: pointer; color: #7cf; font-size: .9rem; margin-top: 8px; }
+  code { background: #222; padding: 1px 5px; border-radius: 4px; }
+  a { color: #7cf; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<h1>Indiearr setup</h1>
+<p class="sub">Indiearr follows YouTube-only series and files them into a
+Jellyfin library with proper metadata.</p>
+
+<div id="signin" class="card hidden">
+  <h2>Sign in</h2>
+  <p class="muted">Indiearr is already set up. Sign in with a Jellyfin
+  administrator account to change it.</p>
+  <div class="grid">
+    <div><label>Jellyfin username</label><input id="si_user"></div>
+    <div><label>Password</label><input id="si_pass" type="password"></div>
+  </div>
+  <div class="actions"><button id="si_go">Sign in</button><span id="si_result"></span></div>
+</div>
+
+<div id="form" class="hidden">
+  <div class="card" data-service="library">
+    <h2>Library folder</h2>
+    <label>Where series are downloaded (as Indiearr sees it)</label>
+    <input data-key="library_root" placeholder="/data/media/youtube">
+    <p class="muted">Add this folder to Jellyfin as a <b>Shows</b> library
+    (for example "YouTube Series").</p>
+    <div class="actions"><button class="secondary" data-test>Check folder</button><span data-result></span></div>
+  </div>
+
+  <div class="card" data-service="jellyfin">
+    <h2>Jellyfin</h2>
+    <p class="muted">Optional, but recommended: Indiearr refreshes the
+    library after downloads and checks the episodes landed correctly.</p>
+    <label>URL</label><input data-key="jellyfin_url" placeholder="http://jellyfin:8096">
+    <label>API key</label><input data-key="jellyfin_api_key" data-secret type="password" placeholder="Dashboard > API Keys > +">
+    <details><summary>No key? Create one with an administrator sign-in</summary>
+      <div class="grid">
+        <div><label>Admin username</label><input data-key="jellyfin_admin_user"></div>
+        <div><label>Password</label><input data-key="jellyfin_admin_password" type="password"></div>
+      </div>
+      <p class="muted">Test creates an API key named "Indiearr". Your password is not saved.</p>
+    </details>
+    <div class="actions"><button class="secondary" data-test>Test</button><span data-result></span></div>
+  </div>
+
+  <div class="card" data-service="tools">
+    <h2>Downloads</h2>
+    <div class="grid">
+      <div><label>Check for new episodes every (hours)</label>
+        <input data-key="sync_interval_hours" type="number" min="0" step="1" placeholder="6"></div>
+      <div><label>Refresh discovery every (hours)</label>
+        <input data-key="harvest_interval_hours" type="number" min="0" step="1" placeholder="24"></div>
+    </div>
+    <label>API token for the TV app (optional)</label>
+    <input data-key="api_token" data-secret type="password" placeholder="leave blank for none">
+    <div class="actions"><button class="secondary" data-test>Check yt-dlp</button><span data-result></span></div>
+  </div>
+
+  <div class="card">
+    <h2>Save</h2>
+    <p class="muted">Writes <code id="config_path"></code> and restarts Indiearr.</p>
+    <div class="actions"><button id="save">Save and restart</button><span id="save_result"></span></div>
+  </div>
+</div>
+
+<script>
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+let token = sessionStorage.getItem("indiearr_token") || "";
+
+async function call(method, path, body) {
+  const headers = {"Content-Type": "application/json"};
+  if (token) headers["X-Emby-Token"] = token;
+  const resp = await fetch(path, {method, headers, body: body ? JSON.stringify(body) : undefined});
+  let data = {};
+  try { data = await resp.json(); } catch (e) {}
+  if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+  return data;
+}
+function show(el, cls, text) { el.className = cls; el.textContent = text; }
+function fields() {
+  const out = {};
+  for (const el of $$("[data-key]")) {
+    const v = el.value.trim();
+    if (el.hasAttribute("data-secret") && !v) continue;
+    out[el.dataset.key] = v;
+  }
+  return out;
+}
+async function test(card) {
+  const out = $("[data-result]", card);
+  show(out, "muted", "Checking…");
+  try {
+    const r = await call("POST", "/api/setup/test", {service: card.dataset.service, fields: fields()});
+    let text = r.version ? `OK (version ${r.version})` : "OK";
+    if (r.key_created) text += ". Created an Indiearr API key";
+    show(out, r.warning ? "warn" : "ok", r.warning ? `${text}. ${r.warning}` : text);
+    return true;
+  } catch (e) { show(out, "err", e.message); return false; }
+}
+async function load() {
+  const st = await call("GET", "/api/setup/state");
+  $("#signin").classList.toggle("hidden", !st.sign_in_required);
+  $("#form").classList.toggle("hidden", !!st.sign_in_required);
+  if (st.sign_in_required) return;
+  $("#config_path").textContent = st.config_path;
+  for (const [k, v] of Object.entries(st.values || {})) {
+    const el = $(`[data-key="${k}"]`);
+    if (el && v !== null && v !== undefined) el.value = v;
+  }
+  for (const [k, isSet] of Object.entries(st.secrets_set || {})) {
+    if (isSet) $(`[data-key="${k}"]`).placeholder = "saved; leave blank to keep";
+  }
+}
+for (const card of $$("[data-service]")) $("[data-test]", card).onclick = () => test(card);
+$("#si_go").onclick = async () => {
+  try {
+    const r = await call("POST", "/api/setup/login", {username: $("#si_user").value, password: $("#si_pass").value});
+    token = r.token; sessionStorage.setItem("indiearr_token", token);
+    await load();
+  } catch (e) { show($("#si_result"), "err", e.message); }
+};
+$("#save").onclick = async () => {
+  const out = $("#save_result"), btn = $("#save");
+  btn.disabled = true;
+  const libOk = await test($('[data-service="library"]'));
+  const jfCard = $('[data-service="jellyfin"]');
+  const jfOk = !$('[data-key="jellyfin_url"]').value.trim() || await test(jfCard);
+  await test($('[data-service="tools"]'));
+  if (!libOk || !jfOk) { show(out, "err", "Fix the items marked in red first."); btn.disabled = false; return; }
+  try {
+    await call("POST", "/api/setup/save", {fields: fields()});
+    show(out, "ok", "Saved. Restarting…");
+    for (let i = 0; i < 30; i++) {
+      await new Promise(r => setTimeout(r, 1500));
+      try {
+        const h = await fetch("/api/health").then(r => r.json());
+        if (h.ok && !h.setup_required) { show(out, "ok", "Indiearr is running with the new settings."); btn.disabled = false; return; }
+      } catch (e) {}
+    }
+    show(out, "warn", "Saved, but Indiearr has not come back yet. Check its logs.");
+  } catch (e) { show(out, "err", e.message); }
+  btn.disabled = false;
+};
+load().catch(e => { const p = document.createElement("p"); p.className = "err"; p.textContent = e.message; document.body.appendChild(p); });
+</script>
+</body>
+</html>

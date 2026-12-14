@@ -1,0 +1,10 @@
+.git
+.github
+**/__pycache__
+*.pyc
+config.json
+indiearr-state.json
+indiearr-discovery.json
+.indiearr-cache
+downloads
+tests
