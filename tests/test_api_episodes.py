@@ -164,6 +164,43 @@ class EpisodesTest(unittest.TestCase):
         registry = Registry(self.config["state_path"])
         self.assertIsNotNone(registry.find("dave-and-greg"))
 
+    def test_play_download_asks_jellyfin_to_scan(self):
+        # The TV only finds the episode once Jellyfin has it; Jellyfin's
+        # own watcher took about a minute (Skyrim Cinematic Series).
+        cand = self.add_candidate(
+            youtube_playlist_url="https://youtube.com/playlist?list=P")
+        self.use_fake({"https://youtube.com/playlist?list=P": [
+            entry("v1", "Dave and Greg Episode 1")]})
+        refreshed = []
+
+        class FakeJellyfin:
+            configured = True
+
+            def refresh_library(self):
+                refreshed.append(True)
+        self.service._jellyfin = FakeJellyfin
+        threads = []
+        announce = self.service._announce
+        self.service._announce = lambda: threads.append(announce())
+        result = self.service.play(candidate_id=cand["id"])
+        self.assertEqual(result["status"], "downloaded")
+        for thread in threads:
+            thread.join(5)
+        self.assertEqual(refreshed, [True])
+        # Already downloaded: Jellyfin has it, no new scan.
+        again = self.service.play(candidate_id=cand["id"])
+        self.assertEqual(again["status"], "already_downloaded")
+        self.assertEqual(refreshed, [True])
+
+    def test_play_without_jellyfin_config_still_downloads(self):
+        cand = self.add_candidate(
+            youtube_playlist_url="https://youtube.com/playlist?list=P")
+        self.use_fake({"https://youtube.com/playlist?list=P": [
+            entry("v1", "Dave and Greg Episode 1")]})
+        result = self.service.play(candidate_id=cand["id"])
+        self.assertEqual(result["status"], "downloaded")
+        self.assertIsNone(self.service._announce())
+
 
 if __name__ == "__main__":
     unittest.main()
