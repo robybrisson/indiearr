@@ -5,6 +5,7 @@ exactly as the hand-rolled Planet 9 grab used it.
 """
 
 import json
+import re
 import subprocess
 
 
@@ -52,18 +53,30 @@ class YtDlp:
             raise YtDlpError(f"yt-dlp failed ({proc.returncode}): {tail}")
         return proc.stdout
 
-    def playlist_entries(self, url, limit=None):
+    def playlist_entries(self, url, limit=None, _uploads=False):
         """Flat-playlist listing: id/title/duration/channel per entry,
-        in playlist (release) order. No per-video fetch."""
+        in playlist (release) order. No per-video fetch.
+
+        A channel page lists its tabs (Videos, Shorts...) rather than
+        videos, each carrying the channel id: those are never episodes.
+        When that is all a URL gives, the channel's uploads playlist
+        (UC... -> UU...) is listed instead."""
         args = ["--flat-playlist", "-J"]
         if limit:
             args += ["--playlist-end", str(int(limit))]
         out = self._run(args + [url])
         data = json.loads(out)
         entries = data.get("entries") or [data]
+        videos = [e for e in entries if e and _is_video_entry(e)]
+        channel_id = data.get("channel_id") or ""
+        if (not videos and not _uploads and entries
+                and channel_id.startswith("UC") and len(channel_id) == 24):
+            return self.playlist_entries(
+                "https://www.youtube.com/playlist?list=UU" + channel_id[2:],
+                limit=limit, _uploads=True)
         result = []
-        for e in entries:
-            if not e or not e.get("id"):
+        for e in videos:
+            if not e.get("id"):
                 continue
             thumbs = e.get("thumbnails") or []
             thumbnail = e.get("thumbnail")
@@ -122,3 +135,15 @@ class YtDlp:
         args.append(f"https://www.youtube.com/watch?v={video_id}")
         self._run(args, timeout=3600)
         return dest_path
+
+
+_VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
+
+
+def _is_video_entry(entry):
+    """A flat-playlist entry that is a single video: not a channel tab
+    or nested playlist (those carry a channel/playlist id, not an
+    11-character video id)."""
+    if entry.get("_type") == "playlist":
+        return False
+    return bool(_VIDEO_ID.fullmatch(entry.get("id") or ""))
