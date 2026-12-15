@@ -40,7 +40,9 @@ from .discovery.model import normalize
 from .mapping import looks_newest_first, map_entries
 from .nfo import clean_plot, episode_nfo, save_artwork, tvshow_nfo, \
     write_if_missing
+from .jellyfin import Jellyfin, JellyfinError
 from .registry import Registry
+from .stream import StreamError, StreamSessions
 from .ytdlp import YtDlp, YtDlpError, dominant_channel
 
 
@@ -145,6 +147,18 @@ def group_seasons(episodes):
     return seasons
 
 
+class _StreamInstead(Exception):
+    """Inside play(): the episode isn't downloaded and a stream was asked
+    for. Raised out of the locked section so the stream starts without
+    holding the service lock."""
+
+    def __init__(self, series_title, target, label):
+        super().__init__(label)
+        self.series_title = series_title
+        self.target = target
+        self.label = label
+
+
 class IndiearrService:
     """All API logic, transport-independent (unit-testable)."""
 
@@ -166,6 +180,33 @@ class IndiearrService:
     def _ytdlp(self):
         return YtDlp(self.config["ytdlp_path"],
                      self.config.get("format"))
+
+    def _jellyfin(self):
+        return Jellyfin(self.config.get("jellyfin_url"),
+                        self.config.get("jellyfin_api_key"))
+
+    def _announce(self):
+        """Ask Jellyfin to scan for a file Play just put in the library.
+
+        The TV plays the library copy as soon as Jellyfin has it. Left to
+        its own file watcher, Jellyfin notices a new file about a minute
+        later, which is longer than the TV waits. Runs in the background
+        so the reply isn't held; a failure only means the slower path."""
+        jellyfin = self._jellyfin()
+        if not jellyfin.configured:
+            return None
+
+        def run():
+            try:
+                jellyfin.refresh_library()
+            except JellyfinError as exc:
+                print(f"indiearr: Jellyfin refresh failed: {exc}",
+                      flush=True)
+
+        thread = threading.Thread(target=run, name="jellyfin-refresh",
+                                  daemon=True)
+        thread.start()
+        return thread
 
     # -- reads ------------------------------------------------------
     def health(self):
@@ -391,7 +432,61 @@ class IndiearrService:
             return series_view(series), created, summary
 
     def play(self, candidate_id=None, series_id=None, season=None,
-             episode=None, video_id=None):
+             episode=None, video_id=None, stream=False):
+        """Play an episode.
+
+        Downloaded (or on disk): its library path, as before. Not
+        downloaded and ``stream``: a live stream session starts at once
+        (``status`` "streaming", ``stream_path`` the playlist to play)
+        and the library copy downloads in the background, so the next
+        Play gets the library copy. Without ``stream``: download first.
+        """
+        try:
+            return self._play(candidate_id=candidate_id,
+                              series_id=series_id, season=season,
+                              episode=episode, video_id=video_id,
+                              stream=stream)
+        except _StreamInstead as want:
+            return self._stream(want.series_title, want.target,
+                                want.label)
+
+    def _streams(self):
+        root = self.config.get("stream_root") or os.path.join(
+            os.path.dirname(os.path.abspath(self.config["state_path"])),
+            "streams")
+        with self._lock:
+            if getattr(self, "_stream_sessions", None) is None:
+                self._stream_sessions = StreamSessions(
+                    root, self.config["ytdlp_path"],
+                    self.config.get("format"),
+                    ffmpeg_path=self.config.get("ffmpeg_path") or "ffmpeg")
+        return self._stream_sessions
+
+    def _stream(self, series_title, target, label):
+        sid = self._streams().start(target["video_id"])
+
+        def download():
+            try:
+                self._play(series_id=series_title,
+                           video_id=target["video_id"])
+            except Exception as exc:  # noqa: BLE001 — stream still plays
+                print(f"indiearr: background download of {series_title} "
+                      f"{label} failed: {exc}", flush=True)
+
+        threading.Thread(target=download, name="indiearr-download",
+                         daemon=True).start()
+        return {"status": "streaming", "series": series_title,
+                "episode": label, "season": target["season"],
+                "episode_number": target["episode"],
+                "video_id": target["video_id"],
+                "title": target["title"],
+                "stream_path": f"/stream/{sid}/index.m3u8"}
+
+    def stream_file(self, sid, name):
+        return self._streams().file(sid, name)
+
+    def _play(self, candidate_id=None, series_id=None, season=None,
+              episode=None, video_id=None, stream=False):
         """Download-first: grab the requested (or first missing)
         episode into the library, return its path/status. Already
         downloaded episodes return immediately."""
@@ -474,12 +569,17 @@ class IndiearrService:
                 Registry.record(series, target, "downloaded",
                                 file=existing)
                 registry.save()
+                self._announce()
                 return {"status": "adopted_existing",
                         "series": series["title"], "episode": label,
                         "season": target["season"],
                         "episode_number": target["episode"],
                         "video_id": target["video_id"],
                         "title": target["title"], "path": existing}
+            if stream:
+                # Not in the library yet: stream it now (a download
+                # already under way keeps going).
+                raise _StreamInstead(series["title"], target, label)
             if (target["season"], target["episode"]) in \
                     scan_partials(series_dir):
                 return {"status": "download_in_progress",
@@ -512,6 +612,7 @@ class IndiearrService:
             Registry.record(series, target, "downloaded", file=rel,
                             aired=meta.get("aired"), plot=plot)
             registry.save()
+            self._announce()
             return {"status": "downloaded",
                     "series": series["title"], "episode": label,
                         "season": target["season"],
@@ -541,7 +642,28 @@ def make_handler(service, token=None, setup_mode=False):
             return not token or \
                 self.headers.get("X-Indiearr-Token") == token
 
+        def _send_stream_file(self, path):
+            parts = path.split("/")
+            # /stream/<session id>/<file>: the session id is the access
+            # check (a TV player can't send the API token).
+            found = (service.stream_file(parts[2], parts[3])
+                     if len(parts) == 4 else None)
+            if not found:
+                return self._send(404, {"error": "not found"})
+            file_path, ctype = found
+            with open(file_path, "rb") as fh:
+                body = fh.read()
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.end_headers()
+            self.wfile.write(body)
+
         def do_GET(self):
+            if urlparse(self.path).path.startswith("/stream/"):
+                return self._send_stream_file(urlparse(self.path).path)
             if firstrun.handle(self, "GET", urlparse(self.path).path,
                                service.config, setup_mode):
                 return
@@ -575,7 +697,7 @@ def make_handler(service, token=None, setup_mode=False):
                 return self._send(404, {"error": "not found"})
             except KeyError as exc:
                 return self._send(404, {"error": str(exc)})
-            except (ValueError, YtDlpError) as exc:
+            except (ValueError, YtDlpError, StreamError) as exc:
                 return self._send(400, {"error": str(exc)})
 
         def do_POST(self):
@@ -599,16 +721,24 @@ def make_handler(service, token=None, setup_mode=False):
                                             "created": created,
                                             "dry_run": summary})
                 if parsed.path == "/api/play":
-                    return self._send(200, service.play(
+                    result = service.play(
                         candidate_id=payload.get("candidate_id"),
                         series_id=payload.get("series_id"),
                         season=payload.get("season"),
                         episode=payload.get("episode"),
-                        video_id=payload.get("video_id")))
+                        video_id=payload.get("video_id"),
+                        stream=bool(payload.get("stream")))
+                    if result.get("stream_path"):
+                        # The address the TV reached the API on.
+                        host = (self.headers.get("Host") or
+                                f"127.0.0.1:{self.server.server_address[1]}")
+                        result["stream_url"] = (f"http://{host}"
+                                                f"{result['stream_path']}")
+                    return self._send(200, result)
                 return self._send(404, {"error": "not found"})
             except KeyError as exc:
                 return self._send(404, {"error": str(exc)})
-            except (ValueError, YtDlpError) as exc:
+            except (ValueError, YtDlpError, StreamError) as exc:
                 return self._send(400, {"error": str(exc)})
 
     return Handler
