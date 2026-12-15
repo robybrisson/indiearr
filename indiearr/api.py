@@ -169,6 +169,10 @@ class IndiearrService:
     def __init__(self, config):
         self.config = config
         self._lock = threading.RLock()
+        # Stream sessions get their own lock: a background library
+        # download holds _lock for minutes, and a TV fetching the
+        # playlist or a segment must never wait on it.
+        self._streams_lock = threading.Lock()
         self._listing_cache = {}  # url -> (fetched_at, listing)
 
     def _registry(self):
@@ -454,7 +458,7 @@ class IndiearrService:
         root = self.config.get("stream_root") or os.path.join(
             os.path.dirname(os.path.abspath(self.config["state_path"])),
             "streams")
-        with self._lock:
+        with self._streams_lock:
             if getattr(self, "_stream_sessions", None) is None:
                 self._stream_sessions = StreamSessions(
                     root, self.config["ytdlp_path"],

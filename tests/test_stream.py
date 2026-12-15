@@ -64,6 +64,37 @@ class StreamPlayTest(unittest.TestCase):
         self.assertEqual(again["status"], "already_downloaded")
         self.assertEqual(sessions.started, ["v2"])
 
+    def test_stream_files_never_wait_on_a_download(self):
+        # The background library download holds the service lock for the
+        # whole yt-dlp run; serving the playlist must not queue behind it.
+        self.service.config["stream_root"] = self.tmp_stream_root()
+        held = threading.Event()
+        release = threading.Event()
+
+        def download():
+            with self.service._lock:
+                held.set()
+                release.wait(10)
+        t = threading.Thread(target=download, daemon=True)
+        t.start()
+        self.assertTrue(held.wait(5))
+        got = []
+        reader = threading.Thread(target=lambda: got.append(
+            self.service.stream_file("S" * 24, "index.m3u8")), daemon=True)
+        reader.start()
+        reader.join(2)
+        answered = not reader.is_alive()
+        release.set()
+        t.join(5)
+        self.assertTrue(answered, "stream_file waited on the download lock")
+        self.assertEqual(got, [None])
+
+    def tmp_stream_root(self):
+        root = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(
+            root, ignore_errors=True))
+        return root
+
     def test_without_stream_still_downloads_first(self):
         cand, fake, sessions = self._series()
         result = self.service.play(candidate_id=cand["id"])
