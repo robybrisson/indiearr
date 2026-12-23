@@ -18,7 +18,8 @@ from .api import IndiearrService, mark_followed, serve
 from .discovery import CandidateStore, PoliteFetcher, dedupe, \
     harvest as harvest_sources, rank
 from .discovery.sources import SOURCES
-from .ytdlp import YtDlp, YtDlpError, dominant_channel
+from .ytdlp import YtDlp, YtDlpError, dominant_channel, \
+    is_unavailable_error
 
 
 def _ytdlp(config):
@@ -142,11 +143,21 @@ def _sync_series(args, config, registry, series):
             print("library_root not configured; cannot download.",
                   file=sys.stderr)
             return 1
-        meta = yt.video_metadata(m["video_id"])
-        dest = os.path.join(library_root, rel)
-        os.makedirs(os.path.dirname(dest), exist_ok=True)
-        print(f"  grabbing {label} ...")
-        yt.download(m["video_id"], dest)
+        try:
+            meta = yt.video_metadata(m["video_id"])
+            dest = os.path.join(library_root, rel)
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            print(f"  grabbing {label} ...")
+            yt.download(m["video_id"], dest)
+        except YtDlpError as exc:
+            if not is_unavailable_error(exc):
+                raise
+            # Members-only / private / removed: skip this episode
+            # and keep syncing the rest. Left unrecorded on purpose,
+            # so a later sync retries it if it becomes public.
+            print(f"  skip {label}: unavailable "
+                  f"[{m['video_id']}] ({exc})")
+            continue
         plot = clean_plot(meta.get("description"))
         nfo_path = dest[:-4] + ".nfo"
         with open(nfo_path, "w", encoding="utf-8") as fh:
@@ -188,14 +199,23 @@ def cmd_sync(args, config, registry):
         print("No series followed yet. `indiearr add <playlist-url>` first.")
         return 0
     total_grabbed = 0
+    failures = 0
     for series in targets:
-        result = _sync_series(args, config, registry, series)
+        try:
+            result = _sync_series(args, config, registry, series)
+        except YtDlpError as exc:
+            # One broken playlist must not block every series after
+            # it. Report it, keep going, fail the run at the end.
+            print(f"{series['title']}: sync failed: {exc}",
+                  file=sys.stderr)
+            failures += 1
+            continue
         if isinstance(result, int) and result < 0:
             return 1
         total_grabbed += result or 0
     if args.dry_run:
         print("Dry run: nothing downloaded, state unchanged.")
-        return 0
+        return 1 if failures else 0
     registry.save()
 
     jellyfin = Jellyfin(config.get("jellyfin_url"),
@@ -223,7 +243,7 @@ def cmd_sync(args, config, registry):
             return 1
     elif total_grabbed:
         print("Jellyfin not configured; refresh your library manually.")
-    return 0
+    return 1 if failures else 0
 
 
 def cmd_adopt(args, config, registry):

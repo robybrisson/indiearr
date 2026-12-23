@@ -13,6 +13,31 @@ class YtDlpError(RuntimeError):
     pass
 
 
+# Errors that mean "this video cannot be fetched without access we
+# do not have", as opposed to a transient/network failure. A sync
+# must skip these and keep going: one members-only video in a
+# playlist otherwise kills the whole run, every day, and blocks
+# every series after it. The episode stays unrecorded, so a later
+# sync picks it up if it ever becomes public.
+_UNAVAILABLE_PATTERNS = [
+    r"members[- ]only",
+    r"join this channel to get access",
+    r"only available for .* members",
+    r"private video",
+    r"video unavailable",
+    r"this video is unavailable",
+    r"removed by the uploader",
+    r"sign in to confirm your age",
+]
+
+
+def is_unavailable_error(exc):
+    """True if a YtDlpError means the video itself is inaccessible
+    (members-only / private / removed), not a retryable failure."""
+    text = str(exc).lower()
+    return any(re.search(p, text) for p in _UNAVAILABLE_PATTERNS)
+
+
 def dominant_channel(entries):
     """(channel_id, channel_name) of the channel that uploaded most
     playlist entries. The playlist *owner* is not reliable — fan-made
