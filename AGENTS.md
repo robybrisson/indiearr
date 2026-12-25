@@ -17,7 +17,8 @@ indexes, and a stdlib HTTP API serves the Streamfin TV client
 (Discover-row merging, `network=YouTube`, follow/play).
 
 Stdlib Python only (3.10+), no dependencies. yt-dlp and ffmpeg are
-external binaries (configurable paths), never imported. Read
+external binaries, never imported. Only the yt-dlp path is
+configurable through config; ffmpeg must be on PATH. Read
 `DESIGN.md` for design/phases, `README.md` for usage; keep both in
 sync when behaviour changes.
 
